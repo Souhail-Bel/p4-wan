@@ -1,0 +1,31 @@
+# Containerlab needs root, so CLAB defaults to "sudo containerlab".
+# Running as root? Use: make up CLAB=containerlab
+
+LAB         := p4wan
+TOPO        := wan/topology.clab.yml
+CLAB        ?= sudo containerlab
+DOCKER      ?= docker
+NODE        ?= ce-a
+FRR_VERSION ?= 10.2.1
+
+.DEFAULT_GOAL := help
+.PHONY: help build up down status shell
+
+help: ## Show some help for the souls who need it
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z]+:.*## / {printf "  make %-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build the router and host images
+	$(DOCKER) build --build-arg FRR_VERSION=$(FRR_VERSION) -t p4-router wan/images/router
+	$(DOCKER) build -t p4-host wan/images/host
+
+up: ## Deploy the lab
+	$(CLAB) deploy -t $(TOPO)
+
+down: ## DESTROY the lab
+	$(CLAB) destroy -t $(TOPO) --cleanup
+
+status: ## List lab nodes and addresses
+	$(CLAB) inspect -t $(TOPO)
+
+shell: ## Open a shell in a node, e.g. make shell NODE=isp1
+	$(DOCKER) exec -it clab-$(LAB)-$(NODE) sh

@@ -1,0 +1,91 @@
+# Project 4 WAN: two sites joined by a two-router ISP core.
+# Addressing is defined in docs/addressing.md; keep both in sync.
+#
+#   host-a1 -- ce-a -- isp1 -- isp2 -- ce-b -- host-b1
+
+name: p4wan
+
+mgmt:
+  network: p4-mgmt
+  ipv4-subnet: 172.20.20.0/24
+
+topology:
+  defaults:
+    kind: linux
+
+  groups:
+    router:
+      image: p4-router:latest
+      sysctls:
+        net.ipv4.ip_forward: 1
+    host:
+      image: p4-host:latest
+
+  nodes:
+    host-a1:
+      group: host
+      mgmt-ipv4: 172.20.20.11
+      exec:
+        - ip link set eth1 up
+        - ip addr add 10.1.0.10/24 dev eth1
+        # Replace Docker's default route so traffic crosses the WAN, not the lab host.
+        - ip route replace default via 10.1.0.1 dev eth1
+
+    ce-a:
+      group: router
+      mgmt-ipv4: 172.20.20.21
+      exec:
+        - ip route del default
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip addr add 198.18.0.11/32 dev lo
+        - ip addr add 10.1.0.1/24 dev eth1
+        - ip addr add 203.0.113.2/30 dev eth2
+
+    isp1:
+      group: router
+      mgmt-ipv4: 172.20.20.31
+      exec:
+        - ip route del default
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip addr add 198.18.0.1/32 dev lo
+        - ip addr add 203.0.113.1/30 dev eth1
+        - ip addr add 198.51.100.1/30 dev eth2
+
+    isp2:
+      group: router
+      mgmt-ipv4: 172.20.20.32
+      exec:
+        - ip route del default
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip addr add 198.18.0.2/32 dev lo
+        - ip addr add 198.51.100.2/30 dev eth1
+        - ip addr add 192.0.2.1/30 dev eth2
+
+    ce-b:
+      group: router
+      mgmt-ipv4: 172.20.20.22
+      exec:
+        - ip route del default
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip addr add 198.18.0.12/32 dev lo
+        - ip addr add 10.2.0.1/24 dev eth1
+        - ip addr add 192.0.2.2/30 dev eth2
+
+    host-b1:
+      group: host
+      mgmt-ipv4: 172.20.20.12
+      exec:
+        - ip link set eth1 up
+        - ip addr add 10.2.0.10/24 dev eth1
+        - ip route replace default via 10.2.0.1 dev eth1
+
+  links:
+    - endpoints: ["host-a1:eth1", "ce-a:eth1"]   # LAN A
+    - endpoints: ["ce-a:eth2", "isp1:eth1"]      # Access A
+    - endpoints: ["isp1:eth2", "isp2:eth1"]      # Core
+    - endpoints: ["isp2:eth2", "ce-b:eth2"]      # Access B
+    - endpoints: ["ce-b:eth1", "host-b1:eth1"]   # LAN B

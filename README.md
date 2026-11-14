@@ -28,9 +28,20 @@ Makefile    one-command entry points (build, up, verify, down)
 
 Directories are added by the commits that implement them.
 
-## Setup
+## Quick start
 
-Setup instructions for Arch Linux and Fedora are added together with the host check script.
+Requires Docker and Containerlab (install steps for Arch Linux and Fedora are added with the host check script).
+
+```bash
+make build && make up
+docker exec clab-p4wan-host-a1 ping -c2 10.1.0.1        # host to its edge router
+docker exec clab-p4wan-isp1 ping -c2 198.51.100.2       # across the core link
+make down                                               # destroy the lab
+```
+
+Both pings should succeed. Routing between the sites is not configured yet, so only directly connected nodes can reach each other.
+
+`make help` lists all targets. `make shell NODE=isp1` opens a shell in any node.
 
 ## Documentation
 
@@ -41,6 +52,4 @@ Setup instructions for Arch Linux and Fedora are added together with the host ch
 
 ## Working conventions
 
-- Short-lived branches (`wan/...`, `agents/...`), one commit per pull request, merged into `main`.
 - Commit messages follow `type(scope): summary` (`feat`, `fix`, `docs`).
-- The lab is a teaching environment: keep any attack or stress traffic inside it.
