@@ -9,10 +9,10 @@ NODE        ?= ce-a
 FRR_VERSION ?= 10.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help build up down status shell
+.PHONY: help build up down status shell verify baseline baseline-off
 
 help: ## Show some help for the souls who need it
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z]+:.*## / {printf "  make %-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the router and host images
 	$(DOCKER) build --build-arg FRR_VERSION=$(FRR_VERSION) -t p4-router wan/images/router
@@ -29,3 +29,12 @@ status: ## List lab nodes and addresses
 
 shell: ## Open a shell in a node, e.g. make shell NODE=isp1
 	$(DOCKER) exec -it clab-$(LAB)-$(NODE) sh
+
+verify: ## Check OSPF, reachability and site isolation..
+	@LAB=$(LAB) wan/scripts/verify.sh
+
+baseline: ## Let the ISP carry the LANs (unencrypted reference path)
+	@LAB=$(LAB) wan/scripts/baseline.sh on
+
+baseline-off: ## Back to isolated LANs ( tunnels only ;) )
+	@LAB=$(LAB) wan/scripts/baseline.sh off

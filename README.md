@@ -21,7 +21,7 @@ Full addressing: [docs/addressing.md](docs/addressing.md).
 
 ```
 docs/       addressing plan, agent API contract, VPN hand-off notes
-wan/        Containerlab topology, router/host images, FRR configs, helper scripts
+wan/        Containerlab topology, router/host images, FRR configs (eventually strongSwan+WireGuard), helper scripts
 agents/     agent service, controller CLI, test scenarios
 Makefile    one-command entry points (build, up, verify, down)
 ```
@@ -34,14 +34,21 @@ Requires Docker and Containerlab (install steps for Arch Linux and Fedora are ad
 
 ```bash
 make build && make up
+make verify                                             # OSPF, reachability, isolation (retries for up to a minute)
 docker exec clab-p4wan-host-a1 ping -c2 10.1.0.1        # host to its edge router
 docker exec clab-p4wan-isp1 ping -c2 198.51.100.2       # across the core link
 make down                                               # destroy the lab
 ```
 
-Both pings should succeed. Routing between the sites is not configured yet, so only directly connected nodes can reach each other.
+`make verify` should end with `All checks passed.`
 
-`make help` lists all targets. `make shell NODE=isp1` opens a shell in any node.
+Without a tunnel, only the edge routers' WAN addresses (203.0.113.2 and 192.0.2.2) can reach each other across the ISP. The two LANs stay isolated.
+
+`make help` lists all targets. `make shell NODE=isp1` opens a shell in any node (`vtysh` gives the FRR console on routers).
+
+### Baseline mode
+
+`make baseline` makes the ISP routers carry both LANs, so `host-a1` and `host-b1` can talk without a tunnel. This is the unencrypted reference path for measurements. `make baseline-off` reverts it, and so does redeploying the lab.
 
 ## Documentation
 

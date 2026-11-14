@@ -8,3 +8,8 @@ RUN apk add --no-cache iproute2 iproute2-tc iputils tcpdump
 
 # Enable only what the lab uses: zebra, OSPF and static routes.
 COPY --chown=frr:frr daemons /etc/frr/daemons
+
+# vtysh reads this file on every start and warns when it is missing.
+RUN echo "service integrated-vtysh-config" > /etc/frr/vtysh.conf \
+    && chown frr:frr /etc/frr/vtysh.conf \
+    && chmod 640 /etc/frr/vtysh.conf

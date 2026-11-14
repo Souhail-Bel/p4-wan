@@ -40,10 +40,10 @@ The controller reaches agents only through this network, so control traffic neve
 
 ## Routing
 
-- ISP routers run OSPF (area 0) on the core link, the two access links and their loopbacks. Loopbacks are the router IDs.
+- ISP routers run OSPF (area 0). The core link forms the adjacency (point-to-point). The access links and loopbacks are advertised as passive interfaces. Loopbacks are the router IDs.
 - CE routers use a static default route toward their ISP router and do not run OSPF.
 - The ISP does not know `10.1.0.0/24` or `10.2.0.0/24`. Without a tunnel, site A and site B cannot reach each other.
-- **Baseline mode** (`wan/scripts/baseline.sh on|off`) adds static routes on the ISP routers for both LANs. It gives an unencrypted reference path for measurements.
+- **Baseline mode** (`wan/scripts/baseline.sh on|off|status`, or `make baseline` / `make baseline-off`) adds static routes for both LANs on each ISP router. It gives an unencrypted reference path for measurements and is reset by a redeploy.
 
 ## Reserved for the VPN teams
 

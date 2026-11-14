@@ -34,6 +34,8 @@ topology:
     ce-a:
       group: router
       mgmt-ipv4: 172.20.20.21
+      binds:
+        - configs/ce-a/frr.conf:/etc/frr/frr.conf
       exec:
         - ip route del default
         - ip link set eth1 up
@@ -45,6 +47,8 @@ topology:
     isp1:
       group: router
       mgmt-ipv4: 172.20.20.31
+      binds:
+        - configs/isp1/frr.conf:/etc/frr/frr.conf
       exec:
         - ip route del default
         - ip link set eth1 up
@@ -56,6 +60,8 @@ topology:
     isp2:
       group: router
       mgmt-ipv4: 172.20.20.32
+      binds:
+        - configs/isp2/frr.conf:/etc/frr/frr.conf
       exec:
         - ip route del default
         - ip link set eth1 up
@@ -67,6 +73,8 @@ topology:
     ce-b:
       group: router
       mgmt-ipv4: 172.20.20.22
+      binds:
+        - configs/ce-b/frr.conf:/etc/frr/frr.conf
       exec:
         - ip route del default
         - ip link set eth1 up
