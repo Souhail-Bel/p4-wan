@@ -1,0 +1,16 @@
+# Containerlab runtime artefacts
+clab-*/
+.*.clab.yml.bak
+
+# Packet captures (large, regenerate with wan/scripts/capture.sh)
+*.pcap
+*.pcapng
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local environment and logs
+.env
+*.log
