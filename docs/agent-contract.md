@@ -118,6 +118,17 @@ Result:
  "latency_ms": {"min": 80.0, "p50": 118.0, "p95": 160.0, "max": 171.0}}
 ```
 
+## Lab scripts the controller calls
+
+Run from the repository root. Each exits 0 on success, and non-zero with a message on stderr otherwise. `<link>` is `access-a`, `core` or `access-b`. The scripts use `docker exec`, so the controller's user needs Docker access.
+
+| Command | Effect |
+|---|---|
+| `wan/scripts/set-mtu.sh <link> <mtu>` | Sets the MTU on both ends of the link |
+| `wan/scripts/set-netem.sh <link> [delay=50ms] [jitter=10ms] [loss=1%] [rate=100mbit]` | Replaces the link's Netem settings (at least one option required) |
+| `wan/scripts/clear-impairments.sh [link]` | Removes Netem and restores MTU 1500 (all links when no link is given) |
+| `wan/scripts/show-impairments.sh` | Prints MTU and Netem per link end, for logs |
+
 ## Controller output
 
 For each job the controller stores the job record above plus three fields, so results can be grouped by test condition when plotting:

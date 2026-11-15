@@ -21,7 +21,7 @@ Full addressing: [docs/addressing.md](docs/addressing.md).
 
 ```
 docs/       addressing plan, agent API contract, VPN hand-off notes
-wan/        Containerlab topology, router/host images, FRR configs (eventually strongSwan+WireGuard), helper scripts
+wan/        Containerlab topology, router/host images, FRR configs, helper scripts
 agents/     agent service, controller CLI, test scenarios
 Makefile    one-command entry points (build, up, verify, down)
 ```
@@ -49,6 +49,34 @@ Without a tunnel, only the edge routers' WAN addresses (203.0.113.2 and 192.0.2.
 ### Baseline mode
 
 `make baseline` makes the ISP routers carry both LANs, so `host-a1` and `host-b1` can talk without a tunnel. This is the unencrypted reference path for measurements. `make baseline-off` reverts it, and so does redeploying the lab.
+
+### Link impairments
+
+Three WAN links can be changed while the lab runs: `access-a` (ce-a to isp1), `core` (isp1 to isp2) and `access-b` (isp2 to ce-b). Changes apply to both ends of the link, so both directions are affected.
+
+```bash
+wan/scripts/set-mtu.sh core 1400                      # lower the core MTU (PMTUD tests)
+wan/scripts/set-netem.sh core delay=50ms jitter=10ms loss=1% rate=100mbit
+make impairments                                      # MTU and Netem per link end
+make reset-links                                      # no Netem, MTU 1500 everywhere
+```
+
+- `set-netem.sh` accepts any of `delay`, `jitter` (needs `delay`), `loss` and `rate`. Each call replaces the link's previous Netem settings. Values apply per direction, so `delay=50ms` adds about 100 ms to the round trip.
+- `clear-impairments.sh <link>` resets a single link.
+- The routers have ICMP rate limiting turned off, so a PMTUD test sees every "fragmentation needed" message.
+- Netem needs the `sch_netem` kernel module on the host. On Fedora it ships in `kernel-modules-extra` (`sudo dnf install kernel-modules-extra`). On Arch it is part of the kernel; if `modprobe sch_netem` fails right after a system update, reboot.
+
+### Packet capture
+
+```bash
+wan/scripts/capture.sh isp1 eth2 30 icmp     # node, interface, seconds (default 30), optional tcpdump filter
+```
+
+The capture is saved as `captures/<node>-<interface>-<time>.pcap` (ignored by git) and opens in Wireshark. For a live view:
+
+```bash
+docker exec clab-p4wan-isp1 tcpdump -n -U -Z root -i eth2 -w - | wireshark -k -i -
+```
 
 ## Documentation
 

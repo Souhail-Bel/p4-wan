@@ -31,7 +31,7 @@ host-a1 ── ce-a ── isp1 ── isp2 ── ce-b ── host-b1
 | Access B | 192.0.2.0/30 | isp2 eth2, ce-b eth2 |
 | LAN B | 10.2.0.0/24 | host-b1 eth1, ce-b eth1 |
 
-All links default to MTU 1500 and no Netem. The core link is the one the helper scripts impair.
+All links default to MTU 1500 and no Netem. The helper scripts address the three WAN links as `access-a`, `core` and `access-b`. Any of them can be impaired; the core link is the usual choice.
 
 ## Management network
 

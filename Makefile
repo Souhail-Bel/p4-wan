@@ -9,7 +9,7 @@ NODE        ?= ce-a
 FRR_VERSION ?= 10.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help build up down status shell verify baseline baseline-off
+.PHONY: help build up down status shell verify baseline baseline-off impairments reset-links
 
 help: ## Show some help for the souls who need it
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,3 +38,9 @@ baseline: ## Let the ISP carry the LANs (unencrypted reference path)
 
 baseline-off: ## Back to isolated LANs ( tunnels only ;) )
 	@LAB=$(LAB) wan/scripts/baseline.sh off
+
+impairments: ## Show MTU and Netem settings of the WAN links
+	@LAB=$(LAB) wan/scripts/show-impairments.sh
+
+reset-links: ## Remove Netem and restore MTU 1500 on all WAN links
+	@LAB=$(LAB) wan/scripts/clear-impairments.sh
