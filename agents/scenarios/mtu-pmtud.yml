@@ -1,0 +1,10 @@
+# Path MTU on the core link: with MTU 1400 a DF ping carries size + 28 bytes (20 IP + 8 ICMP),
+# so size 1372 fits exactly and 1373 does not. Then TCP with and without an MSS that fits.
+steps:
+  - impair: {link: core, mtu: 1400}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1372, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1373, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1472, df: true}}
+  - job: {agent: host-a1, type: iperf3, params: {target: "@host-b1", protocol: tcp, duration_s: 10}}
+  - job: {agent: host-a1, type: iperf3, params: {target: "@host-b1", protocol: tcp, duration_s: 10, mss: 1360}}
+  - impair: clear

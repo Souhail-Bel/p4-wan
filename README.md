@@ -179,6 +179,7 @@ docker exec clab-p4wan-isp1 tcpdump -n -U -Z root -i eth2 -w - | wireshark -k -i
 |---|---|
 | [docs/addressing.md](docs/addressing.md) | Node names, interfaces, subnets, reserved tunnel ranges |
 | [docs/agent-contract.md](docs/agent-contract.md) | HTTP/JSON API between controller and agents |
+| [agents/README.md](agents/README.md) | Building, running and testing the agent services |
 | [docs/vpn-handoff.md](docs/vpn-handoff.md) | What the IPsec and WireGuard teams build on, and how to add their software |
 
 ## Full verification cycle
