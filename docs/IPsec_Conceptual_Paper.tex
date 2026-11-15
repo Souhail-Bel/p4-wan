@@ -1,0 +1,237 @@
+\documentclass[11pt, a4paper]{article}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[english, bidi=basic, provide=*]{babel}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{hyperref}
+
+\title{\textbf{IPsec in the \texttt{p4-wan} Emulation Architecture:\\Advantages, Implementation, and Benchmarking Methodology}}
+\author{\texttt{p4-wan} Conceptual Documentation\\Repository Scope: \texttt{wan/}, \texttt{agents/}, and \texttt{docs/}}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Interconnecting enterprise branch sites across multi-provider Wide Area Networks (WANs) requires security mechanisms that ensure confidentiality, integrity, and mutual authentication without modifying end-host applications. This conceptual paper examines the integration of Internet Protocol Security (IPsec) within the \texttt{p4-wan} emulation and evaluation testbed. First, we analyze the architectural and cryptographic advantages of network-layer IPsec protection, emphasizing control- and data-plane separation, authenticated encryption, and kernel-space packet processing. Second, we detail a modular implementation aligned with the \texttt{p4-wan} Containerlab topology (\texttt{wan/topology.clab.yml}), FRRouting control plane (\texttt{wan/configs/}), and lifecycle orchestration scripts (\texttt{wan/scripts/}). Third, we formalize a reproducible benchmarking methodology leveraging the distributed \texttt{agents/} framework and predefined scenario workloads to quantify latency overhead, throughput efficiency, path MTU behavior, and gateway saturation under controlled WAN impairments.
+\end{abstract}
+
+\section{Introduction}
+
+Modern enterprise WAN deployments routinely span multiple independent transit providers to achieve path diversity and resilience. Because intermediate carrier networks remain outside the administrative control of the communicating sites, traffic traversing these links is exposed to passive eavesdropping, packet injection, and route manipulation. Within the \texttt{p4-wan} project, virtual private network (VPN) strategies are evaluated over a deterministic emulated multi-ISP testbed (\texttt{wan/}) paired with a decoupled measurement plane (\texttt{agents/}), following the architectural interfaces specified in \texttt{docs/addressing.md} and \texttt{docs/vpn-handoff.md}.
+
+Among standardized tunneling protocols, IPsec~\cite{rfc4301} provides a mature, standards-based framework operating directly at Layer~3. Understanding both its structural benefits and its operational interactions with dynamic routing, path maximum transmission unit (MTU) discovery, and link impairments is essential for rigorous comparative evaluation in \texttt{p4-wan}.
+
+\section{Advantages of IPsec in Multi-ISP WAN Environments}
+
+Unlike transport-layer security (TLS) or application-specific encryption, IPsec protects entire IP datagrams between security gateways. This architectural placement yields several fundamental advantages for site-to-site WAN interconnection.
+
+\subsection{Application Transparency and Protocol Agnosticism}
+
+When operating in tunnel mode with Encapsulating Security Payload (ESP)~\cite{rfc4303}, IPsec encapsulates the complete original IP packet inside a new outer IP header. Consequently, all upper-layer protocols---including TCP bulk transfers, latency-sensitive UDP streams, ICMP diagnostics, and dynamic routing sessions---are secured transparently without requiring modifications to applications or network stacks on site hosts (\texttt{wan/images/host/Dockerfile}).
+
+\subsection{Separation of Control and Data Planes}
+
+IPsec cleanly decouples key management from per-packet cryptographic processing:
+\begin{itemize}
+    \item \textbf{Control Plane (IKEv2):} The Internet Key Exchange Version 2 protocol~\cite{rfc7296} handles mutual peer authentication, Security Association (SA) negotiation, dead-peer detection, and automated periodic key rotation (\emph{rekeying}) asynchronously in user space.
+    \item \textbf{Data Plane (ESP / XFRM):} Once SAs are installed, packet encapsulation, encryption, and integrity verification execute synchronously on a per-packet basis without control-plane intervention.
+\end{itemize}
+
+\subsection{Cryptographic Guarantees and Anti-Replay Protection}
+
+Modern IPsec profiles~\cite{rfc8221} rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as AES-GCM and ChaCha20-Poly1305. AEAD primitives compute confidentiality and an Integrity Check Value (ICV) in a single cryptographic pass, reducing processing latency while authenticating both the ESP header and the encrypted payload. Combining IKEv2 ephemeral Diffie-Hellman exchanges provides Perfect Forward Secrecy (PFS), ensuring past sessions remain protected even if long-term identity credentials are later compromised. Furthermore, monotonic ESP sequence numbers verified against a sliding receiver window prevent packet replay attacks across transit links.
+
+\subsection{Kernel-Space Execution and Transit Compatibility}
+
+On Linux-based gateways, IPsec data-plane transformations are executed directly inside the kernel \texttt{XFRM} subsystem. Packets traverse the Security Policy Database (SPD) and Security Association Database (SAD) without user-space context switches, leveraging hardware cryptographic extensions (such as AES-NI) and NIC offloading where available. In addition, UDP encapsulation of ESP packets on port~4500~\cite{rfc3948} enables seamless traversal across intermediate Network Address Translation (NAT) devices while maintaining carrier independence.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Architectural and cryptographic properties of IPsec for multi-ISP WAN deployment.}
+\label{tab:ipsec-advantages}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Technical Dimension} & \textbf{IPsec Mechanism} & \textbf{Operational Benefit in WAN} \\
+\midrule
+Encapsulation Layer & Layer 3 IP-in-IP via ESP tunnel mode~\cite{rfc4303} & Uniform protection for all IP traffic and routing protocols \\
+Authenticated Encryption & AEAD suites (AES-GCM, ChaCha20-Poly1305)~\cite{rfc8221} & Single-pass confidentiality, integrity, and tamper detection \\
+Key Lifecycle & IKEv2 with ephemeral Diffie-Hellman (PFS)~\cite{rfc7296} & Automated non-disruptive rekeying and forward secrecy \\
+Data-Plane Execution & Linux kernel \texttt{XFRM} (SAD and SPD) & Low-jitter forwarding without user-space packet copies \\
+Transit Traversal & UDP encapsulation (NAT-T, port 4500)~\cite{rfc3948} & Carrier-agnostic operation across middleboxes and NATs \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Implementation of IPsec in the \texttt{p4-wan} System}
+
+The \texttt{p4-wan} repository separates network topology emulation (\texttt{wan/}) from active traffic orchestration (\texttt{agents/}). Integrating IPsec into this architecture requires terminating tunnels on the customer-edge gateways while preserving clean handoff boundaries defined in \texttt{docs/vpn-handoff.md}.
+
+\subsection{Reference Topology and Gateway Termination}
+
+As defined in \texttt{wan/topology.clab.yml} and \texttt{docs/addressing.md}, the emulated WAN connects two customer-edge routers, \texttt{ce-a} and \texttt{ce-b}, across two independent transit routers, \texttt{isp1} and \texttt{isp2}. Router nodes are built from \texttt{wan/images/router/Dockerfile} running FRRouting daemons (\texttt{wan/images/router/daemons}), whereas site endpoints use \texttt{wan/images/host/Dockerfile}.
+
+\begin{figure}[htbp]
+\centering
+\begin{verbatim}
+  [Site-A Host] --- [ ce-a ] ===+=== [ isp1 ] ===+=== [ ce-b ] --- [Site-B Host]
+  (<SITE-A_LAN>)   (FRR/XFRM)   |                |   (FRR/XFRM)    (<SITE-B_LAN>)
+                                +=== [ isp2 ] ===+
+                       <========= IPsec ESP Tunnel =========>
+                         <CE-A_WAN_IP> <-----> <CE-B_WAN_IP>
+\end{verbatim}
+\caption{Placement of the site-to-site IPsec ESP tunnel across the \texttt{p4-wan} multi-ISP underlay topology.}
+\label{fig:ipsec-topology}
+\end{figure}
+
+IPsec tunnels terminate on \texttt{ce-a} and \texttt{ce-b}. The transit nodes \texttt{isp1} and \texttt{isp2} operate strictly as an untrusted underlay, forwarding outer ESP packets (IP protocol~50, or UDP port~4500 under NAT-T) between \texttt{<CE-A\_WAN\_IP>} and \texttt{<CE-B\_WAN\_IP>} without visibility into the private prefixes \texttt{<SITE-A\_LAN>} and \texttt{<SITE-B\_LAN>}.
+
+\subsection{Control-Plane Modes and FRRouting Integration}
+
+On \texttt{ce-a} and \texttt{ce-b}, an IKEv2 user-space daemon programs the Linux kernel \texttt{XFRM} state using either of two deployment models:
+\begin{enumerate}
+    \item \textbf{Policy-Based IPsec:} IKEv2 installs matching traffic selectors (\texttt{<SITE-A\_LAN>} $\leftrightarrow$ \texttt{<SITE-B\_LAN>}) directly into the kernel SPD. Outbound packets matching the policy are intercepted and encapsulated according to the negotiated SAD entry.
+    \item \textbf{Route-Based IPsec (\texttt{xfrm} / \texttt{vti} Interfaces):} Virtual tunnel interfaces bound to an interface identifier (\texttt{if\_id}) are instantiated on \texttt{ce-a} and \texttt{ce-b}. FRRouting configurations (\texttt{wan/configs/ce-a/frr.conf} and \texttt{wan/configs/ce-b/frr.conf}) establish dynamic routing adjacencies over the virtual tunnel interface, enabling automated prefix advertisement and failover across \texttt{isp1} and \texttt{isp2}.
+\end{enumerate}
+
+\subsection{Orchestration Lifecycle in \texttt{wan/scripts/}}
+
+To maintain deterministic test execution via the root \texttt{Makefile} and \texttt{docs/vpn-handoff.md} contract, IPsec lifecycle management is encapsulated within the existing \texttt{wan/scripts/} tooling:
+\begin{itemize}
+    \item \textbf{Deployment (\texttt{wan/scripts/deploy-strategy.sh}):} Sources shared helpers from \texttt{wan/scripts/lib.sh}, renders peer configurations on \texttt{ce-a} and \texttt{ce-b}, establishes IKEv2/XFRM SAs, configures virtual interfaces, and converges FRR routes.
+    \item \textbf{Verification (\texttt{wan/scripts/verify.sh} and \texttt{wan/scripts/check-host.sh}):} Confirms active IKE and Child SAs, checks non-zero ESP packet counters, and validates end-to-end host reachability before test execution begins.
+    \item \textbf{Teardown (\texttt{wan/scripts/teardown-vpn.sh}):} Terminates IKEv2 sessions, flushes kernel \texttt{XFRM} states and policies, and removes virtual tunnel interfaces so subsequent baseline or alternative VPN runs start from an uncontaminated state.
+\end{itemize}
+
+\subsection{MTU Overhead, Fragmentation Avoidance, and PMTUD}
+
+Tunnel-mode ESP introduces per-packet encapsulation overhead consisting of an outer IPv4 header (20~bytes), ESP header (8~bytes), initialization vector (8--16~bytes), block/alignment padding, ESP trailer (2~bytes), and AEAD ICV (16~bytes), totaling 50--74~bytes (plus 8~bytes when UDP NAT-T encapsulation is active). If inner packets exceed the reduced path capacity, IP fragmentation degrades gateway throughput and triggers Path MTU Discovery (PMTUD) black holes~\cite{rfc4821}. Within \texttt{p4-wan}, \texttt{wan/scripts/set-mtu.sh} configures tunnel interface MTUs according to:
+\begin{equation}
+\text{MTU}_{\text{tunnel}} = \text{MTU}_{\text{underlay}} - \text{Overhead}_{\text{IPsec}}
+\end{equation}
+In tandem, TCP Maximum Segment Size (MSS) clamping is enforced on \texttt{ce-a} and \texttt{ce-b} so TCP endpoints negotiate segment sizes that fit cleanly inside encrypted ESP frames without outer fragmentation.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Mapping of \texttt{p4-wan} repository components to IPsec implementation functions.}
+\label{tab:p4wan-artifacts}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Repository Artifact} & \textbf{Role in IPsec Integration} \\
+\midrule
+\texttt{wan/topology.clab.yml} & Defines \texttt{ce-a}, \texttt{ce-b}, \texttt{isp1}, \texttt{isp2}, and host containers \\
+\texttt{wan/configs/ce-\{a,b\}/frr.conf} & Configures underlay transit routing and overlay routing across tunnel interfaces \\
+\texttt{wan/scripts/deploy-strategy.sh} & Instantiates IKEv2/XFRM policies, SAs, and virtual tunnel interfaces \\
+\texttt{wan/scripts/teardown-vpn.sh} & Flushes \texttt{XFRM} state/policy tables and restores clean baseline routing \\
+\texttt{wan/scripts/set-mtu.sh} & Adjusts link and tunnel MTUs to prevent post-encryption fragmentation \\
+\texttt{wan/scripts/verify.sh} & Validates SA establishment and encrypted forwarding across the WAN \\
+\texttt{docs/vpn-handoff.md} & Defines interface conventions between WAN emulation and VPN scripts \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Benchmarking Methodology in \texttt{p4-wan}}
+
+Evaluating IPsec in an emulated WAN requires isolating cryptographic and encapsulation costs from underlying link dynamics. The \texttt{p4-wan} testbed supports reproducible, automated experimentation through its distributed agent subsystem (\texttt{agents/}) and impairment scripts (\texttt{wan/scripts/}).
+
+\subsection{Distributed Measurement Architecture (\texttt{agents/})}
+
+As specified in \texttt{docs/agents.md} and \texttt{docs/agent-contract.md}, traffic generation and telemetry collection are orchestrated out-of-band from the WAN data plane:
+\begin{itemize}
+    \item \textbf{Campaign Controller (\texttt{agents/controller/p4ctl.py}, \texttt{campaign.py}):} Reads target endpoints from \texttt{agents/controller/agents.yml} and executes declarative YAML scenario definitions across site hosts.
+    \item \textbf{Host Agent Service (\texttt{agents/agent/server.py}, \texttt{jobs.py}, \texttt{payload.py}):} Exposes an HTTP control API inside host containers to schedule active measurement jobs and return structured JSON telemetry.
+    \item \textbf{Workload Runners (\texttt{agents/agent/runners/}):} Three specialized runners capture complementary network metrics: \texttt{ping.py} (ICMP round-trip latency, jitter, and packet loss), \texttt{iperf3.py} (single- and multi-stream TCP/UDP goodput and TCP retransmissions), and \texttt{http.py} (application-layer Time-to-First-Byte and object transfer latency).
+\end{itemize}
+
+\subsection{Differential Baseline-versus-IPsec Protocol}
+
+To attribute performance variations accurately, every benchmark campaign executes two paired phases under identical WAN conditions:
+\begin{enumerate}
+    \item \textbf{Unencrypted Baseline (\texttt{wan/scripts/baseline.sh}):} Following \texttt{teardown-vpn.sh} and \texttt{clear-impairments.sh}, the workload suite runs over cleartext routing between Site~A and Site~B to record reference metrics ($\text{RTT}_{\text{base}}$, $\text{Goodput}_{\text{base}}$).
+    \item \textbf{Encrypted IPsec Evaluation (\texttt{wan/scripts/deploy-strategy.sh}):} The IPsec tunnel is deployed with a fixed cipher suite (e.g., AES-128-GCM or ChaCha20-Poly1305) and evaluated both on unimpaired links and under WAN profiles from \texttt{wan/profiles.yaml} applied via \texttt{apply-profile.sh} and \texttt{set-netem.sh}.
+\end{enumerate}
+
+Comparative evaluation centers on normalized latency penalty ($\Delta\text{RTT}$) and goodput efficiency ($\eta$):
+\begin{equation}
+\Delta\text{RTT} = \text{RTT}_{\text{IPsec}} - \text{RTT}_{\text{base}}, \qquad
+\eta = \frac{\text{Goodput}_{\text{IPsec}}}{\text{Goodput}_{\text{base}}}
+\end{equation}
+These primary metrics are complemented by the underlay byte-amplification ratio (ESP bytes observed on \texttt{isp1}/\texttt{isp2} divided by inner payload bytes) and gateway CPU utilization on \texttt{ce-a} and \texttt{ce-b}.
+
+\subsection{Scenario-Driven Evaluation Workloads (\texttt{agents/scenarios/})}
+
+The four declarative scenarios in \texttt{agents/scenarios/} map directly to distinct operational regimes of an IPsec deployment:
+\begin{itemize}
+    \item \textbf{Nominal Cryptographic Overhead (\texttt{agents/scenarios/baseline.yml}):} Measures pure encapsulation and encryption cost on unimpaired links across varying payload sizes and parallel \texttt{iperf3} streams.
+    \item \textbf{Impaired Links and Path Failover (\texttt{agents/scenarios/degradation.yml}):} Uses \texttt{wan/scripts/set-netem.sh} (inspected via \texttt{show-impairments.sh}) to inject delay, jitter, and packet loss, quantifying interactions between ESP anti-replay windows, TCP congestion control, and \texttt{isp1} $\rightarrow$ \texttt{isp2} rerouting convergence.
+    \item \textbf{MTU and PMTUD Verification (\texttt{agents/scenarios/mtu-pmtud.yml}):} Sweeps packet sizes with the Don't Fragment (DF) bit set to verify that \texttt{wan/scripts/set-mtu.sh} eliminates silent packet drops and fragmentation across the tunnel.
+    \item \textbf{Gateway Capacity and Rekeying Stress (\texttt{agents/scenarios/tunnel-limits.yml}):} Drives high-concurrency TCP/UDP flows and HTTP request bursts to identify Linux \texttt{XFRM} CPU saturation thresholds on \texttt{ce-a}/\texttt{ce-b} and observe traffic stability during IKEv2 rekeying intervals.
+\end{itemize}
+
+\subsection{Packet-Level Auditing and Regression Validation}
+
+During benchmark runs, \texttt{wan/scripts/capture.sh} records synchronized packet traces on internal LAN interfaces and external transit interfaces (\texttt{isp1}/\texttt{isp2}). Trace inspection verifies that no plaintext payload leaks onto transit links, confirms Security Parameter Index (SPI) continuity, and checks the IP Don't Fragment and More Fragments flags to confirm zero post-encryption fragmentation. End-to-end testbed integrity is verified using \texttt{agents/tests/e2e.sh} and the unit test suite (\texttt{agents/tests/test\_*.py}).
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Alignment of \texttt{agents/scenarios/} workloads, WAN control scripts, and IPsec metrics.}
+\label{tab:benchmark-matrix}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Scenario File} & \textbf{WAN Control Scripts} & \textbf{Active Runners} & \textbf{Target IPsec Metrics} \\
+\midrule
+\texttt{baseline.yml} & \texttt{clear-impairments.sh}, \texttt{deploy-strategy.sh} & \texttt{ping.py}, \texttt{iperf3.py}, \texttt{http.py} & $\Delta\text{RTT}$, goodput efficiency ($\eta$), baseline \texttt{XFRM} CPU cost \\
+\texttt{degradation.yml} & \texttt{apply-profile.sh}, \texttt{set-netem.sh}, \texttt{show-impairments.sh} & \texttt{ping.py}, \texttt{iperf3.py} & Loss/jitter resilience, ESP anti-replay, \texttt{isp1} $\leftrightarrow$ \texttt{isp2} failover time \\
+\texttt{mtu-pmtud.yml} & \texttt{set-mtu.sh}, \texttt{capture.sh} & \texttt{ping.py} (DF), \texttt{iperf3.py} & Effective tunnel MTU, fragmentation rate, PMTUD correctness \\
+\texttt{tunnel-limits.yml} & \texttt{deploy-strategy.sh}, \texttt{verify.sh}, \texttt{capture.sh} & \texttt{iperf3.py}, \texttt{http.py} & Gateway saturation throughput, IKEv2 rekeying impact under load \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Conclusion}
+
+Integrating IPsec into the \texttt{p4-wan} testbed establishes a rigorous foundation for evaluating standards-based network-layer security across multi-provider WAN topologies. By pairing user-space IKEv2 key management with Linux kernel \texttt{XFRM} packet processing, FRRouting dynamic path control on \texttt{ce-a} and \texttt{ce-b}, and explicit MTU calibration, the architecture achieves transparent end-to-end encryption without sacrificing routing flexibility. Combined with the differential baseline methodology and declarative scenarios in \texttt{agents/scenarios/}, \texttt{p4-wan} enables reproducible quantification of IPsec performance trade-offs under realistic WAN conditions.
+
+\begin{thebibliography}{9}
+
+\bibitem{rfc4301}
+S.~Kent and K.~Seo,
+\emph{Security Architecture for the Internet Protocol},
+IETF RFC 4301, Dec. 2005.
+
+\bibitem{rfc4303}
+S.~Kent,
+\emph{IP Encapsulating Security Payload (ESP)},
+IETF RFC 4303, Dec. 2005.
+
+\bibitem{rfc3948}
+A.~Huttunen, B.~Swander, V.~Volpe, L.~DiBurro, and M.~Stenberg,
+\emph{UDP Encapsulation of IPsec ESP Packets},
+IETF RFC 3948, Jan. 2005.
+
+\bibitem{rfc4821}
+M.~Mathis and J.~Heffner,
+\emph{Packetization Layer Path MTU Discovery},
+IETF RFC 4821, Mar. 2007.
+
+\bibitem{rfc7296}
+C.~Kaufman, P.~Hoffman, Y.~Nir, P.~Eronen, and T.~Kivinen,
+\emph{Internet Key Exchange Protocol Version 2 (IKEv2)},
+IETF RFC 7296, Oct. 2014.
+
+\bibitem{rfc8221}
+P.~Wouters, D.~Migault, J.~Mattsson, Y.~Nir, and T.~Kivinen,
+\emph{Cryptographic Algorithm Implementation Requirements and Usage Guidance for Encapsulating Security Payload (ESP) and Authentication Header (AH)},
+IETF RFC 8221, Oct. 2017.
+
+\end{thebibliography}
+
+\end{document}
