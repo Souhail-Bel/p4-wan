@@ -21,12 +21,14 @@ topology:
         # Report every "fragmentation needed" so PMTUD tests see each one.
         net.ipv4.icmp_ratelimit: 0
     host:
-      image: p4-host:latest
+      image: p4-agent:latest
 
   nodes:
     host-a1:
       group: host
       mgmt-ipv4: 172.20.20.11
+      env:
+        AGENT_NAME: host-a1
       exec:
         - ip link set eth1 up
         - ip addr add 10.1.0.10/24 dev eth1
@@ -88,6 +90,8 @@ topology:
     host-b1:
       group: host
       mgmt-ipv4: 172.20.20.12
+      env:
+        AGENT_NAME: host-b1
       exec:
         - ip link set eth1 up
         - ip addr add 10.2.0.10/24 dev eth1

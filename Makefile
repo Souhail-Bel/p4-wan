@@ -9,17 +9,18 @@ NODE        ?= ce-a
 FRR_VERSION ?= 10.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help check-host build up down status shell verify baseline baseline-off impairments reset-links
+.PHONY: help check-host build up down status shell verify baseline baseline-off impairments reset-links e2e
 
 help: ## Show some help for the souls who need it
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 check-host: ## Check that this machine can run the lab
 	@wan/scripts/check-host.sh
 
-build: ## Build the router and host images
+build: ## Build the router, host and agent images
 	$(DOCKER) build --build-arg FRR_VERSION=$(FRR_VERSION) -t p4-router wan/images/router
 	$(DOCKER) build -t p4-host wan/images/host
+	$(DOCKER) build -t p4-agent agents/
 
 up: ## Deploy the lab
 	$(CLAB) deploy -t $(TOPO)
@@ -32,6 +33,9 @@ status: ## List lab nodes and addresses
 
 shell: ## Open a shell in a node, e.g. make shell NODE=isp1
 	$(DOCKER) exec -it clab-$(LAB)-$(NODE) sh
+
+e2e: ## Run end-to-end tests against the deployed agents
+	@bash agents/tests/e2e.sh
 
 verify: ## Check OSPF, reachability and site isolation..
 	@LAB=$(LAB) wan/scripts/verify.sh
