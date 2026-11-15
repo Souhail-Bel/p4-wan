@@ -9,10 +9,13 @@ NODE        ?= ce-a
 FRR_VERSION ?= 10.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help build up down status shell verify baseline baseline-off impairments reset-links
+.PHONY: help check-host build up down status shell verify baseline baseline-off impairments reset-links
 
 help: ## Show some help for the souls who need it
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+check-host: ## Check that this machine can run the lab
+	@wan/scripts/check-host.sh
 
 build: ## Build the router and host images
 	$(DOCKER) build --build-arg FRR_VERSION=$(FRR_VERSION) -t p4-router wan/images/router
