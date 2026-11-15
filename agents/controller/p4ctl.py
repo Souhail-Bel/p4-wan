@@ -19,7 +19,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    try:
+        from . import _yaml as yaml
+    except ImportError:
+        import _yaml as yaml
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_AGENTS = Path(__file__).with_name("agents.yml")
@@ -262,6 +268,23 @@ def cmd_run(args):
     return 1 if bad else 0
 
 
+def cmd_campaign(args):
+    try:
+        from . import campaign
+    except ImportError:
+        import campaign
+    strats = [s.strip() for s in args.strategies.split(",") if s.strip()]
+    profs = [p.strip() for p in args.profiles.split(",") if p.strip()]
+    return campaign.run_campaign(
+        strategies=strats,
+        profiles=profs,
+        results_dir=args.results,
+        run_id=args.run_id,
+        duration_s=args.duration,
+        smoke=args.smoke,
+    )
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="p4ctl", description=__doc__.split("\n")[0])
     ap.add_argument("--agents", default=str(DEFAULT_AGENTS), help="agents file (default: next to p4ctl.py)")
@@ -275,9 +298,20 @@ def main(argv=None):
                      help="do not call wan/scripts/*.sh (agent-only testing); impairments are still recorded")
     run.add_argument("--keep-impairments", action="store_true",
                      help="leave the lab impaired at the end (default: clear-impairments.sh)")
+
+    camp = sub.add_parser("campaign", help="run multi-strategy x impairment profile campaign matrix")
+    camp.add_argument("--strategies", default="baseline,ipsec,wireguard",
+                      help="comma-separated strategies (default: baseline,ipsec,wireguard)")
+    camp.add_argument("--profiles", default="nominal,high-latency,packet-loss,constrained-mtu-1400,constrained-mtu-1280",
+                      help="comma-separated impairment profiles")
+    camp.add_argument("--results", default=str(REPO / "results"), help="output directory (default: results/)")
+    camp.add_argument("--run-id", help="override run_id")
+    camp.add_argument("--duration", type=int, default=5, help="iperf3 duration in seconds (default: 5)")
+    camp.add_argument("--smoke", action="store_true", help="fast smoke test mode")
+
     args = ap.parse_args(argv)
     try:
-        return {"health": cmd_health, "run": cmd_run}[args.cmd](args)
+        return {"health": cmd_health, "run": cmd_run, "campaign": cmd_campaign}[args.cmd](args)
     except P4Error as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

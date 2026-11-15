@@ -1,0 +1,43 @@
+# Declarative WAN profiles for reproducible experimental campaigns.
+# Used by wan/scripts/apply-profile.sh and agents/controller/campaign.py.
+# Each profile specifies link MTU and Netem impairments on access-a, core, or access-b.
+
+profiles:
+  nominal:
+    description: "Unimpaired baseline: 1500B MTU across all links, no artificial delay or loss"
+    links:
+      access-a:
+        mtu: 1500
+      core:
+        mtu: 1500
+      access-b:
+        mtu: 1500
+
+  high-latency:
+    description: "High-latency transatlantic WAN emulation: 50ms one-way delay (100ms RTT) and 10ms jitter on core link"
+    links:
+      core:
+        mtu: 1500
+        netem:
+          delay: 50ms
+          jitter: 10ms
+
+  packet-loss:
+    description: "Degraded lossy WAN link: 2% random packet loss on core link"
+    links:
+      core:
+        mtu: 1500
+        netem:
+          loss: "2%"
+
+  constrained-mtu-1400:
+    description: "Constrained MTU path: Core link MTU reduced to 1400B (triggers PMTUD / fragmentation for standard 1500B frames)"
+    links:
+      core:
+        mtu: 1400
+
+  constrained-mtu-1280:
+    description: "Severely constrained MTU path: Core link MTU reduced to 1280B (IPv6 minimum MTU specification)"
+    links:
+      core:
+        mtu: 1280

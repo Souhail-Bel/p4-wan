@@ -3,8 +3,9 @@
 ARG FRR_VERSION=10.2.1
 FROM quay.io/frrouting/frr:${FRR_VERSION}
 
-# tc (Netem, MTU tests), ping with -M do (PMTUD), tcpdump (captures)
-RUN apk add --no-cache iproute2 iproute2-tc iputils tcpdump
+# tc (Netem, MTU tests), ping with -M do (PMTUD), tcpdump (captures),
+# StrongSwan (IPsec/IKEv2), WireGuard tools (wg/wg-quick), and iptables (TCP MSS clamping)
+RUN apk add --no-cache iproute2 iproute2-tc iputils tcpdump strongswan wireguard-tools iptables
 
 # Enable only what the lab uses: zebra, OSPF and static routes.
 COPY --chown=frr:frr daemons /etc/frr/daemons

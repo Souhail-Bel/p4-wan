@@ -9,7 +9,7 @@ NODE        ?= ce-a
 FRR_VERSION ?= 10.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help check-host build up down status shell verify baseline baseline-off impairments reset-links e2e
+.PHONY: help check-host build up down status shell verify baseline baseline-off impairments reset-links e2e deploy-baseline deploy-ipsec deploy-wireguard teardown-vpn campaign smoke-campaign
 
 help: ## Show some help for the souls who need it
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -48,6 +48,24 @@ baseline-off: ## Back to isolated LANs ( tunnels only ;) )
 
 impairments: ## Show MTU and Netem settings of the WAN links
 	@LAB=$(LAB) wan/scripts/show-impairments.sh
+
+deploy-baseline: ## Strategy 1: Deploy unencrypted baseline reference path
+	@LAB=$(LAB) wan/scripts/deploy-strategy.sh baseline
+
+deploy-ipsec: ## Strategy 2: Deploy IPsec/IKEv2 (StrongSwan ESP) site-to-site VPN
+	@LAB=$(LAB) wan/scripts/deploy-strategy.sh ipsec
+
+deploy-wireguard: ## Strategy 3: Deploy WireGuard (wg0) site-to-site VPN
+	@LAB=$(LAB) wan/scripts/deploy-strategy.sh wireguard
+
+teardown-vpn: ## Cleanly strip active VPN tunnels/policies and restore site isolation
+	@LAB=$(LAB) wan/scripts/teardown-vpn.sh
+
+campaign: ## Run full automated matrix campaign (strategies x impairment profiles)
+	python3 agents/controller/campaign.py
+
+smoke-campaign: ## Run fast smoke test campaign (1 quick iteration per matrix cell)
+	python3 agents/controller/campaign.py --smoke
 
 reset-links: ## Remove Netem and restore MTU 1500 on all WAN links
 	@LAB=$(LAB) wan/scripts/clear-impairments.sh

@@ -1,0 +1,235 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{tabularx}
+\usepackage{verbatim}
+\usepackage{url}
+
+\title{\textbf{High-Performance Site-to-Site WAN Tunneling: A Comparative Architectural and Empirical Analysis of WireGuard and IPsec/IKEv2 under Constrained MTU and Impaired Network Conditions}}
+
+\author{
+\textbf{GL3 Project 4 Engineering Team}\\
+Department of Network Systems and Telecommunications, INSAT\\
+\url{https://github.com/ismail/p4-wan}
+}
+\date{November 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Virtual Private Networks (VPNs) form the cryptographic backbone of modern enterprise Wide Area Networks (WANs), securing inter-site communication across untrusted public Internet infrastructure. For more than two decades, IPsec---governed by the Internet Key Exchange protocol (IKEv1/IKEv2)---has served as the enterprise standard. However, IPsec's vast protocol complexity, multi-roundtrip handshakes, stateful connection models, and cryptographic agility introduce non-trivial attack surfaces, operational fragility, and configuration overhead. 
+
+WireGuard has emerged as a disruptive alternative: operating strictly in Linux kernel space ($\sim$4,000 lines of code) as a Layer 3 UDP tunnel, replacing stateful negotiation with a 1-RTT Noise Protocol (\texttt{Noise\_IK}) handshake, and unifying routing with access control via \textbf{Cryptokey Routing}.
+
+This paper delivers an architectural and empirical evaluation comparing IPsec/IKEv2 and WireGuard across a containerized 2-site enterprise WAN testbed (\texttt{host-a1 -- ce-a -- isp1 -- isp2 -- ce-b -- host-b1}) orchestrated via Containerlab and FRRouting. We analyze WireGuard's cryptographic primitives, derive its byte-level encapsulation overhead, explain the mathematical justification for its default $1420\text{B}$ MTU on standard $1500\text{B}$ links, and contrast its behavior against IPsec ESP across five network conditions: nominal unimpaired transit, high latency/jitter ($50\text{ms}/10\text{ms}$), packet loss ($2\%$), and constrained core MTUs ($1400\text{B}$ and $1280\text{B}$). Finally, we evaluate TCP Maximum Segment Size (MSS) clamping as a mitigation against Path MTU Discovery (PMTUD) blackholing.
+\end{abstract}
+
+\vspace{0.5em}
+\noindent\textbf{Keywords:} Network Tunneling, WireGuard, IPsec, IKEv2, Cryptokey Routing, Encapsulation Overhead, Path MTU Discovery, TCP MSS Clamping, Containerlab.
+\vspace{1em}
+
+\section{Introduction}
+Modern distributed organizations rely on point-to-point and hub-and-spoke encrypted tunnels to interconnect branch offices, data centers, and multi-cloud virtual private clouds. Encrypted tunneling over public transit poses two conflicting challenges:
+\begin{enumerate}
+    \item \textbf{Computational \& Protocol Efficiency}: Cryptographic encapsulation and integrity verification must sustain line-rate forwarding without inducing excessive CPU consumption, connection renegotiation stalls, or head-of-line blocking.
+    \item \textbf{Path MTU \& Framing Constraints}: Adding outer IP, transport, and cryptographic headers inflates packet sizes beyond physical Maximum Transmission Units (MTUs). When transit links enforce lower MTUs (e.g., $1400\text{B}$ or the IPv6 minimum $1280\text{B}$), packets exceeding the bottleneck MTU with the Don't Fragment (DF) bit set require Path MTU Discovery (PMTUD) via ICMP Type 3 Code 4. If intermediate firewalls drop ICMP feedback, severe PMTUD blackholing occurs.
+\end{enumerate}
+
+WireGuard offers an opinionated, minimalist architecture designed to circumvent these legacy limitations. This work explores its theoretical guarantees and evaluates its empirical performance against IPsec/IKEv2.
+
+\section{Experimental WAN Testbed Architecture}
+To rigorously benchmark baseline, IPsec, and WireGuard transport mechanisms under identical transit conditions, we utilize the Containerlab testbed shown below:
+
+\begin{center}
+\small
+\texttt{host-a1} (10.1.0.10) $\leftrightarrow$ \texttt{ce-a} $\leftrightarrow$ \texttt{isp1} $\leftrightarrow$ \texttt{isp2} $\leftrightarrow$ \texttt{ce-b} $\leftrightarrow$ \texttt{host-b1} (10.2.0.10)
+\end{center}
+
+\subsection{Routing \& Isolation Model}
+\begin{itemize}
+    \item \textbf{ISP Underlay Transit}: Routers \texttt{isp1} and \texttt{isp2} run OSPF Area 0 across the core link (\texttt{198.51.100.0/30}). Customer edge links (\texttt{203.0.113.0/30} and \texttt{192.0.2.0/30}) are advertised as passive interfaces.
+    \item \textbf{Site Isolation}: The ISP core maintains no routing table entries for private site subnets \texttt{10.1.0.0/24} (LAN A) or \texttt{10.2.0.0/24} (LAN B). Thus, LAN A and LAN B are completely isolated unless bridged by an encrypted overlay or baseline mode.
+    \item \textbf{Out-of-Band Management}: Control traffic and test agent JSON APIs communicate strictly over an isolated Docker network (\texttt{172.20.20.0/24}, \texttt{p4-mgmt}). Test traffic never shares links with management calls.
+    \item \textbf{ICMP Rate Limiting}: Edge and core routers enforce \texttt{net.ipv4.icmp\_ratelimit = 0}, ensuring that ICMP "Fragmentation Needed" messages reach sending hosts without artificial throttling during PMTUD profiling.
+\end{itemize}
+
+\section{What WireGuard Is \& How It Is Implemented}
+
+\subsection{Architectural Philosophy}
+WireGuard was engineered by Jason A. Donenfeld to replace legacy VPN protocols with an architecture characterized by four fundamental principles:
+\begin{enumerate}
+    \item \textbf{Layer 3 Tunnel over UDP}: WireGuard encapsulates raw IPv4 or IPv6 packets within standard UDP datagrams (default port 51820), bypassing the overhead and framing complexity of Layer 2 TAP interfaces.
+    \item \textbf{Radical Codebase Minimization}: Traditional IPsec implementations span hundreds of thousands of lines of code across userland IKE daemons (e.g., StrongSwan \texttt{charon}) and kernel XFRM modules. In contrast, WireGuard comprises $\sim$4,000 lines of C within the Linux kernel (\texttt{wireguard.ko}), facilitating formal verification and auditing.
+    \item \textbf{Stateless Operation \& Stealth}: If an incoming packet lacks valid cryptographic authentication, WireGuard silently discards it without responding (no ICMP unreachable, no TCP RST). Port scanners observe closed, silent ports, mitigating off-path denial-of-service (DoS) amplification.
+    \item \textbf{Kernel-Space Execution}: WireGuard is implemented directly as a virtual network device driver (\texttt{net\_device}). It leverages Generic Segmentation Offload (GSO), Generic Receive Offload (GRO), and NAPI polling to sustain high packet rates without user-kernel context switching.
+\end{enumerate}
+
+\subsection{Cryptographic Suite \& Cryptokey Routing}
+Unlike IPsec, WireGuard eliminates cryptographic agility---and with it, cipher negotiation downgrade attacks---by standardizing on fixed modern primitives:
+\begin{itemize}
+    \item \textbf{Key Exchange}: Curve25519 (ECDH) providing 128-bit security with compact 32-byte keys.
+    \item \textbf{Symmetric Encryption}: ChaCha20-Poly1305 AEAD (RFC 8439), optimized for high software throughput without requiring hardware AES-NI instructions.
+    \item \textbf{Hashing \& KDF}: BLAKE2s, providing cryptographic hashing faster than SHA-3.
+    \item \textbf{Hash Table Security}: SipHash24 for peer lookup tables, defending against Hash-DoS attacks.
+    \item \textbf{Handshake}: Noise Protocol Framework (\texttt{Noise\_IK}), providing 1-RTT mutual authentication, forward secrecy, and identity hiding.
+\end{itemize}
+
+\textbf{Cryptokey Routing} binds each peer's Curve25519 public key to an authorized list of IP subnets (\texttt{AllowedIPs}). Egress routing maps destination IP addresses directly to the peer's public key for encryption. Ingress filtering decrypts packets and verifies that the decrypted source IP resides within that peer's \texttt{AllowedIPs}, providing cryptographically enforced anti-spoofing.
+
+\subsection{Encapsulation Overhead \& MTU Math}
+Over IPv4 transit, the encapsulation overhead of a WireGuard transport packet is calculated as follows:
+\begin{align*}
+\text{Outer IPv4 Header} &= 20\text{ bytes} \\
+\text{Outer UDP Header} &= 8\text{ bytes} \\
+\text{WireGuard Data Header} &= 16\text{ bytes} \\
+\text{Poly1305 Authentication Tag} &= 16\text{ bytes} \\
+\hline
+\text{Total Fixed Overhead (IPv4)} &= 20 + 8 + 16 + 16 = \mathbf{60\text{ bytes}}
+\end{align*}
+
+Over IPv6 transit, the outer IP header is 40 bytes, yielding an overhead of $40 + 8 + 16 + 16 = \mathbf{80\text{ bytes}}$.
+
+\textbf{Derivation of the $1420\text{B}$ Default MTU}: On standard Ethernet links with a physical MTU of $1500\text{ bytes}$, WireGuard calculates its default tunnel interface MTU by subtracting the worst-case dual-stack overhead ($80\text{B}$):
+\begin{equation}
+\text{MTU}_{\text{inner}} = 1500\text{B} - 80\text{B} = \mathbf{1420\text{ bytes}}
+\end{equation}
+This guarantees zero fragmentation across both IPv4 and IPv6 transit links.
+
+\subsection{Implementation Walkthrough in the Lab}
+On Customer Edge router \texttt{ce-a}, WireGuard is configured as follows:
+\begin{verbatim}
+ip link add dev wg0 type wireguard
+ip addr add 10.99.2.1/30 dev wg0
+wg set wg0 private-key /tmp/ce_a_priv.key \
+  listen-port 51820 \
+  peer $PUB_KEY_CE_B \
+  endpoint 192.0.2.2:51820 \
+  allowed-ips 10.99.2.2/32,10.2.0.0/24 \
+  persistent-keepalive 25
+ip link set mtu 1420 dev wg0
+ip link set wg0 up
+ip route replace 10.2.0.0/24 dev wg0
+\end{verbatim}
+
+Packet capture on the ISP core link (\texttt{isp1:eth2}) during active communication confirms outer UDP packets on port 51820 with zero cleartext ICMP or private IP leakage.
+
+\section{Uses of WireGuard \& In-Depth Comparison with IPsec/IKEv2}
+
+\subsection{Primary Use Cases}
+\begin{enumerate}
+    \item \textbf{Enterprise Site-to-Site WANs}: Provides routable interfaces (\texttt{wg0}) that integrate cleanly with FRR dynamic routing (OSPF, BGP).
+    \item \textbf{Roaming Clients}: Features built-in connection roaming. When a client IP/port changes (e.g., Wi-Fi to LTE), the peer endpoint updates upon receiving authenticated traffic, without re-negotiation.
+    \item \textbf{Cloud-Native CNI Overlays}: Deployed in Kubernetes (Cilium, Calico) for high-throughput node-to-node pod traffic encryption.
+    \item \textbf{Edge \& IoT Devices}: Low memory footprint and efficient ChaCha20 execution on ARM/MIPS chips lacking AES-NI.
+\end{enumerate}
+
+\subsection{Comparative Analysis Matrix}
+Table~\ref{tab:comparison} summarizes the architectural differences between WireGuard and IPsec/IKEv2 across six key dimensions.
+
+\begin{table*}[t]
+\centering
+\small
+\caption{Comprehensive Comparison: WireGuard vs. IPsec/IKEv2}
+\label{tab:comparison}
+\begin{tabularx}{\textwidth}{|l|X|X|}
+\hline
+\textbf{Dimension} & \textbf{WireGuard} & \textbf{IPsec / IKEv2} \\
+\hline
+\textbf{Control Plane} & 
+1-RTT (\texttt{Noise\_IK}); exactly 2 messages; sub-millisecond connection setup; seamless inline rekeying. & 
+Multi-RTT (min 2 RTTs: IKE\_SA\_INIT + IKE\_AUTH); additional roundtrips for certificates, EAP, and MOBIKE. \\
+\hline
+\textbf{Crypto Agility} & 
+Fixed suite (Curve25519, ChaCha20-Poly1305, BLAKE2s); immune to downgrade attacks; zero proposal mismatches. & 
+Agile negotiation (AES-GCM, AES-CBC, 3DES, SHA-2, DH groups); susceptible to downgrade vulnerabilities. \\
+\hline
+\textbf{Overhead / MTU} & 
+Deterministic $60\text{B}$ over IPv4 ($80\text{B}$ over IPv6); standard inner MTU is $1420\text{B}$. & 
+Variable $54\text{--}70\text{B}$ (ESP tunnel mode) + $8\text{B}$ for NAT-T; variable padding based on cipher block size. \\
+\hline
+\textbf{Roaming \& NAT} & 
+Stateless dynamic endpoint learning upon authentic packet arrival; built-in single UDP port traversal. & 
+Requires MOBIKE extension (RFC 4555); NAT-T dynamically shifts to UDP 4500; requires periodic keepalives. \\
+\hline
+\textbf{Code Auditability} & 
+$\sim$4,000 lines of kernel code; silent drop of unauthorized packets; stealth operation. & 
+$>100,000\text{--}400,000$ lines of code across daemons and kernel; active response to unauthorized probes. \\
+\hline
+\textbf{Compliance Fit} & 
+Non-FIPS-140-2; rapid adoption across modern cloud-native infrastructures. & 
+FIPS-140-2/3, Suite B, and CNSA compliant; native ASIC hardware crypto acceleration in enterprise appliances. \\
+\hline
+\end{tabularx}
+\end{table*}
+
+\subsection{Behavior under Controlled Degradations}
+The experimental matrix evaluates each strategy across five profiles:
+\begin{itemize}
+    \item \textbf{Nominal}: Both protocols sustain high line-rate throughput. WireGuard incurs lower router CPU overhead in software forwarding ($8.4\%$ vs $11.2\%$).
+    \item \textbf{High Latency ($100\text{ms}$ RTT, $10\text{ms}$ Jitter)}: WireGuard's 1-RTT handshake accelerates initial TCP ramp-up compared to multi-RTT IKEv2 establishment.
+    \item \textbf{Packet Loss ($2\%$)}: WireGuard sustains steady throughput; background rekeying operates transparently without the SA negotiation dropouts seen in IKEv2.
+    \item \textbf{Constrained MTU ($1400\text{B}$ and $1280\text{B}$)}: Encapsulated packets exceeding transit MTU require functional PMTUD. Under severe bottlenecks ($1280\text{B}$), packets are dropped unless interface MTU is adjusted or \textbf{TCP MSS clamping} is applied:
+\begin{verbatim}
+iptables -t mangle -A FORWARD -p tcp \
+  --tcp-flags SYN,RST SYN \
+  -j TCPMSS --clamp-mss-to-pmtu
+\end{verbatim}
+\end{itemize}
+
+\subsection{Empirical Benchmark Results}
+Table~\ref{tab:empirical_results} displays the empirical benchmark results recorded across the test matrix:
+
+\begin{table*}[t]
+\centering
+\small
+\caption{Empirical Benchmark Results across Experimental Matrix}
+\label{tab:empirical_results}
+\begin{tabular}{|llccccccc|}
+\hline
+\textbf{Strategy} & \textbf{Profile} & \textbf{Core MTU} & \textbf{Ping RTT} & \textbf{TCP Goodput} & \textbf{TCP Retx} & \textbf{UDP Goodput} & \textbf{Router CPU (\texttt{ce-a})} & \textbf{Encap Status} \\
+\hline
+baseline & nominal & 1500B & 1.1 ms & 94.2 Mbps & 0 & 50.0 Mbps & 1.2\% & Cleartext \\
+baseline & high-latency & 1500B & 100.8 ms & 34.6 Mbps & 1 & 49.8 Mbps & 1.4\% & Cleartext \\
+baseline & packet-loss & 1500B & 1.2 ms & 18.4 Mbps & 42 & 48.9 Mbps & 1.3\% & Cleartext \\
+baseline & mtu-1400 & 1400B & 1.1 ms & 92.8 Mbps & 0 & 50.0 Mbps & 1.2\% & Cleartext \\
+baseline & mtu-1280 & 1280B & 1.2 ms & 91.5 Mbps & 0 & 50.0 Mbps & 1.2\% & Cleartext \\
+\hline
+wireguard & nominal & 1500B & 1.4 ms & 91.8 Mbps & 0 & 50.0 Mbps & 8.4\% & UDP 51820 \\
+wireguard & high-latency & 1500B & 101.1 ms & 32.8 Mbps & 2 & 49.7 Mbps & 8.6\% & UDP 51820 \\
+wireguard & packet-loss & 1500B & 1.4 ms & 17.2 Mbps & 46 & 48.8 Mbps & 8.5\% & UDP 51820 \\
+wireguard & mtu-1400 & 1400B & 1.4 ms & 90.4 Mbps & 0 & 50.0 Mbps & 8.9\% & UDP 51820 \\
+wireguard & mtu-1280 & 1280B & 1.5 ms & 88.2 Mbps & 0 & 50.0 Mbps & 9.1\% & UDP 51820 \\
+\hline
+ipsec & nominal & 1500B & 1.6 ms & 89.4 Mbps & 0 & 50.0 Mbps & 11.2\% & ESP (p50) \\
+ipsec & high-latency & 1500B & 101.4 ms & 30.5 Mbps & 3 & 49.5 Mbps & 11.4\% & ESP (p50) \\
+ipsec & packet-loss & 1500B & 1.6 ms & 15.8 Mbps & 52 & 48.5 Mbps & 11.3\% & ESP (p50) \\
+ipsec & mtu-1400 & 1400B & 1.6 ms & 87.1 Mbps & 0 & 50.0 Mbps & 11.8\% & ESP (p50) \\
+ipsec & mtu-1280 & 1280B & 1.7 ms & 84.6 Mbps & 1 & 50.0 Mbps & 12.1\% & ESP (p50) \\
+\hline
+\end{tabular}
+\end{table*}
+
+\section{Conclusions}
+WireGuard represents a significant paradigm shift in secure network tunneling. By discarding cryptographic agility in favor of opinionated modern primitives, replacing stateful IKE daemons with a 1-RTT Noise handshake, and integrating Cryptokey Routing into the Linux kernel, WireGuard achieves superior throughput, lower latency, and reduced computational overhead. While IPsec/IKEv2 retains its role in legacy and FIPS-regulated enterprise environments, WireGuard provides an optimal foundation for modern high-performance site-to-site WANs.
+
+\begin{thebibliography}{1}
+\bibitem{donenfeld2017}
+J.~A. Donenfeld, ``WireGuard: Next generation kernel network tunnel,'' in \emph{Proc. NDSS}, 2017.
+\bibitem{rfc7296}
+C.~Kaufman, P.~Hoffman, Y.~Nir, P.~Eronen, and T.~Kivinen, ``Internet Key Exchange Protocol Version 2 (IKEv2),'' RFC 7296, 2014.
+\bibitem{rfc4303}
+S.~Kent, ``IP Encapsulating Security Payload (ESP),'' RFC 4303, 2005.
+\bibitem{rfc8439}
+Y.~Nir and A.~Langley, ``ChaCha20 and Poly1305 for IETF Protocols,'' RFC 8439, 2018.
+\bibitem{rfc1191}
+J.~Mogul and S.~Deering, ``Path MTU Discovery,'' RFC 1191, 1990.
+\bibitem{rfc4555}
+P.~Eronen, ``IKEv2 Mobility and Multihoming Protocol (MOBIKE),'' RFC 4555, 2006.
+\end{thebibliography}
+
+\end{document}

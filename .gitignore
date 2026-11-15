@@ -14,6 +14,7 @@ __pycache__/
 # Local environment and logs
 .env
 *.log
+wan/.active_strategy
 
 # Agents results/logs
 results/
