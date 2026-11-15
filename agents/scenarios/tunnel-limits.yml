@@ -1,0 +1,10 @@
+# Largest DF ping that crosses a tunnel (inner packet = size + 28):
+#   WireGuard: inner MTU 1440 -> size 1412 passes, 1413 fails
+#   IPsec ESP (GCM-128): inner MTU 1446 -> size 1418 passes, 1419 fails
+# Run once the tunnel is up; check the icmp_errors field of the failing ones.
+steps:
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1412, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1413, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1418, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1419, df: true}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 5, size: 1472, df: true}}

@@ -1,0 +1,18 @@
+# Latency and loss on the core link. Each condition runs 3 TCP repeats, a ping and an HTTP job.
+steps:
+  - impair: {link: core, netem: {delay: 50ms, loss: "1%"}}
+  - job: {agent: host-a1, type: iperf3, repeat: 3, params: {target: "@host-b1", protocol: tcp, duration_s: 10}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 20}}
+  - job: {agent: host-a1, type: http, params: {url: "http://@host-b1:8000/payload/1000000", requests: 20}}
+
+  - impair: {link: core, netem: {delay: 100ms, loss: "2%"}}
+  - job: {agent: host-a1, type: iperf3, repeat: 3, params: {target: "@host-b1", protocol: tcp, duration_s: 10}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 20}}
+  - job: {agent: host-a1, type: http, params: {url: "http://@host-b1:8000/payload/1000000", requests: 20}}
+
+  - impair: {link: core, netem: {delay: 100ms, loss: "5%"}}
+  - job: {agent: host-a1, type: iperf3, repeat: 3, params: {target: "@host-b1", protocol: tcp, duration_s: 10}}
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 20}}
+  - job: {agent: host-a1, type: http, params: {url: "http://@host-b1:8000/payload/1000000", requests: 20}}
+
+  - impair: clear

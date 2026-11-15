@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from . import JobTimeout, common, num, timeout
 
 
+
 def validate(params):
     p = common(params)
     url = p.get("url")

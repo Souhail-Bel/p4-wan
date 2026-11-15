@@ -1,0 +1,11 @@
+# Where the controller finds the agents (management network) and what LAN address test
+# traffic should use to reach each of them. In scenarios, "@host-b1" means host-b1's lan address.
+#
+# TODO: replace these values with the real ones from docs/addressing.md.
+agents:
+  host-a1:
+    api: "http://172.20.20.11:8080"     # management address of host-a1 (placeholder)
+    lan: "10.1.0.10"                    # LAN address of host-a1 (placeholder)
+  host-b1:
+    api: "http://172.20.20.12:8080"     # management address of host-b1 (placeholder)
+    lan: "10.2.0.10"                    # from the contract's example

@@ -1,0 +1,9 @@
+# Baseline: no impairment. Run it before and after each change to have something to compare with.
+# "@host-b1" is replaced by host-b1's LAN address (see controller/agents.yml).
+steps:
+  - job: {agent: host-a1, type: ping, params: {target: "@host-b1", count: 20}}
+  - job: {agent: host-a1, type: iperf3, params: {target: "@host-b1", protocol: tcp, duration_s: 10}}
+  - job: {agent: host-a1, type: iperf3, params: {target: "@host-b1", protocol: udp, bitrate_mbps: 50, duration_s: 10}}
+  - job: {agent: host-a1, type: http, params: {url: "http://@host-b1:8000/payload/1000000", requests: 20}}
+  # reverse direction
+  - job: {agent: host-b1, type: ping, params: {target: "@host-a1", count: 20}}
