@@ -15,31 +15,30 @@ require_running isp2
 
 echo "Tearing down VPN tunnels and restoring LAN isolation..."
 
-# 1. Clean ce-a
-dexec ce-a ip link del dev wg0 2>/dev/null || true
-dexec ce-a ip link del dev ipsec0 2>/dev/null || true
-dexec ce-a swanctl --terminate --ike net-net >/dev/null 2>&1 || true
-dexec ce-a pkill charon >/dev/null 2>&1 || true
-dexec ce-a ip xfrm state flush 2>/dev/null || true
-dexec ce-a ip xfrm policy flush 2>/dev/null || true
-dexec ce-a ip route del 10.2.0.0/24 2>/dev/null || true
-dexec ce-a ip route del 10.99.1.0/30 2>/dev/null || true
-dexec ce-a ip route del 10.99.2.0/30 2>/dev/null || true
-dexec ce-a iptables -t mangle -F FORWARD 2>/dev/null || true
-dexec ce-a ip route flush cache 2>/dev/null || true
+clean_ce() {
+  local node=$1 remote_lan=$2 local_ov=$3 remote_ov=$4
+  dexec "$node" ip link del dev wg0 2>/dev/null || true
+  dexec "$node" ip link del dev ipsec0 2>/dev/null || true
+  dexec "$node" ipsec down net-net >/dev/null 2>&1 || true
+  dexec "$node" ipsec stop >/dev/null 2>&1 || true
+  dexec "$node" swanctl --terminate --ike net-net >/dev/null 2>&1 || true
+  dexec "$node" pkill -x starter >/dev/null 2>&1 || true
+  dexec "$node" pkill -x charon >/dev/null 2>&1 || true
+  dexec "$node" rm -f /etc/ipsec.conf /etc/ipsec.secrets /tmp/wg_priv.key 2>/dev/null || true
+  dexec "$node" ip xfrm state flush 2>/dev/null || true
+  dexec "$node" ip xfrm policy flush 2>/dev/null || true
+  dexec "$node" ip addr del "$local_ov" dev lo 2>/dev/null || true
+  dexec "$node" ip route del "${remote_ov%/*}/32" 2>/dev/null || true
+  dexec "$node" ip route del "$remote_lan" 2>/dev/null || true
+  dexec "$node" ip route del 10.99.1.0/30 2>/dev/null || true
+  dexec "$node" ip route del 10.99.2.0/30 2>/dev/null || true
+  dexec "$node" iptables -t mangle -F FORWARD 2>/dev/null || true
+  dexec "$node" ip route flush cache 2>/dev/null || true
+}
 
-# 2. Clean ce-b
-dexec ce-b ip link del dev wg0 2>/dev/null || true
-dexec ce-b ip link del dev ipsec0 2>/dev/null || true
-dexec ce-b swanctl --terminate --ike net-net >/dev/null 2>&1 || true
-dexec ce-b pkill charon >/dev/null 2>&1 || true
-dexec ce-b ip xfrm state flush 2>/dev/null || true
-dexec ce-b ip xfrm policy flush 2>/dev/null || true
-dexec ce-b ip route del 10.1.0.0/24 2>/dev/null || true
-dexec ce-b ip route del 10.99.1.0/30 2>/dev/null || true
-dexec ce-b ip route del 10.99.2.0/30 2>/dev/null || true
-dexec ce-b iptables -t mangle -F FORWARD 2>/dev/null || true
-dexec ce-b ip route flush cache 2>/dev/null || true
+# 1. Clean ce-a and ce-b
+clean_ce ce-a 10.2.0.0/24 10.99.1.1/32 10.99.1.2/32
+clean_ce ce-b 10.1.0.0/24 10.99.1.2/32 10.99.1.1/32
 
 # 3. Clean host caches
 if [[ "$(docker inspect -f '{{.State.Running}}' "$(ctr host-a1)" 2>/dev/null)" == true ]]; then
